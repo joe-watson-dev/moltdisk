@@ -160,6 +160,10 @@ enum Report {
         let brew = Scanner.brewSize("Would remove: /opt/homebrew/Cellar/node/22.1.0 (2,345 files, 98.7MB)")
         if brew != 103_494_451 { ok = false }
         print("\(brew == 103_494_451 ? "PASS" : "FAIL")  brew size parse: \(brew)")
+        // brew cleanup must never uninstall formulae (Homebrew's autoremove).
+        let noAutoremove = Scanner.brewEnvironment["HOMEBREW_NO_AUTOREMOVE"] == "1"
+        if !noAutoremove { ok = false }
+        print("\(noAutoremove ? "PASS" : "FAIL")  brew cleanup runs with HOMEBREW_NO_AUTOREMOVE")
         print(ok ? "All guard checks passed" : "GUARD CHECK FAILED")
     }
 

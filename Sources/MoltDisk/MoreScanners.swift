@@ -114,8 +114,10 @@ extension Scanner {
     // MARK: - Homebrew
 
     static let brewCandidates = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
+    /// HOMEBREW_NO_AUTOREMOVE: without it, `brew cleanup` also uninstalls formulae nothing depends on anymore,
+    /// which is more than "old versions" and not what the row promises.
     static let brewEnvironment = [
-        "HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ENV_HINTS": "1", "HOMEBREW_NO_ANALYTICS": "1",
+        "HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_AUTOREMOVE": "1", "HOMEBREW_NO_ENV_HINTS": "1", "HOMEBREW_NO_ANALYTICS": "1",
         "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
     ]
 
@@ -138,8 +140,8 @@ extension Scanner {
         return [CleanItem(category: .packageCaches, title: "Homebrew — old versions (brew cleanup)",
                           detail: "\(count) items · \(brew)", kind: .brewCleanup(URL(fileURLWithPath: brew)), size: size,
                           safety: .safe,
-                          note: "Old versions of formulae and casks you've upgraded. Runs brew cleanup; pinned formulae are kept.",
-                          preselected: true)]
+                          note: "Old versions of formulae and casks you've upgraded. Runs brew cleanup (nothing you have installed is uninstalled; pinned formulae are kept). Deleted for good, not moved to the Trash.",
+                          preselected: false)]
     }
 
     /// "Would remove: /opt/homebrew/Cellar/node/22.1.0 (2,345 files, 98.7MB)" -> 103_494_451
