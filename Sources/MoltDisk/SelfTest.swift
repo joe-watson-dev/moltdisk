@@ -2,7 +2,7 @@ import AppKit
 
 /// Opt-in end-to-end check, driven through the same Store calls the buttons use:
 ///   MOLTDISK_SELFTEST=/path/to/item (or an item title) MOLTDISK_SNAPSHOTS=/some/dir MoltDisk
-/// Scans, checks only that item, opens the confirmation sheet, moves it to the Trash,
+/// Scans, checks only that item, opens the confirmation sheet, moves it to the Trash, deletes it from the Trash,
 /// saves a PNG of the window at each step, prints the outcome and quits.
 @MainActor
 enum SelfTest {
@@ -41,6 +41,13 @@ enum SelfTest {
             for r in store.results { print("SELFTEST result \(r.item.title): \(r.error ?? "OK")") }
             print("SELFTEST still ticked elsewhere after clean: \(store.hiddenSelectionCount)")
             print("SELFTEST exists after clean: \(FileManager.default.fileExists(atPath: id))")
+            print("SELFTEST in Trash: \(store.trashedByLastClean.map(\.path)), free space \(signedBytes(store.freeSpaceGained))")
+            // Then the results sheet's "Delete These from the Trash" button.
+            let trashed = store.trashedByLastClean
+            await store.deleteTrashedByLastClean()
+            try? await Task.sleep(for: .seconds(1))
+            snapshot(shots.appendingPathComponent("4-deleted-from-trash.png"))
+            print("SELFTEST deleted from Trash: \(trashed.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) }), failures \(store.trashDeleteFailures), free space \(signedBytes(store.freeSpaceGained))")
             finish()
         }
     }

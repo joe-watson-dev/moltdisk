@@ -22,14 +22,20 @@ Report anything that gets past these rules privately, as described in [SECURITY.
 | Scanning projects | A cloned repository running code when git is invoked | Hardened `git check-ignore` (below) |
 | Running apps | Deleting caches an app is using | `RunningApps` snapshot at scan time and again before cleaning |
 | Simulators | Corrupting Xcode's simulator state with `rm` | Removed only with `xcrun simctl delete` / `simctl runtime delete` |
+| Homebrew | Uninstalling formulae the user still wants | Only `brew cleanup` at `/opt/homebrew/bin/brew` or `/usr/local/bin/brew`, with `HOMEBREW_NO_AUTOREMOVE=1`; not preselected |
+| Emptying cleaned items | Deleting other things in the Trash | Only the paths the system reported for items MoltDisk just moved, and only directly inside `~/.Trash` |
 | Install script and releases | Tampered downloads | Releases built by GitHub Actions from `main`; `install.sh` downloads only from this repository's releases over HTTPS |
 
 ## Cleanup Rules (`SafetyGuard.validate`)
 
 A path is refused unless all of these hold:
 
-1. It is inside the user's home folder and at least two levels deep.
-2. It is not under `~/Library/Application Support/Claude` (always refused).
+1. It is inside the user's home folder and at least two levels deep. Only two paths outside it are allowed, each
+   matched exactly: the Clang module cache (`<DARWIN_USER_CACHE_DIR>/clang/ModuleCache`, compared with symlinks
+   resolved), and an old `Versions/<a.b.c.d>` folder inside a browser framework of an app in `/Applications` or
+   `~/Applications`, only when no part of the path is a symlink and the `Current` link in the same folder points
+   at a different version that exists.
+2. It is not under `~/Library/Application Support/Claude` (always refused), except Claude's top-level Chromium cache folders (`Cache`, `Code Cache`, `GPUCache`…).
 3. It is not under a protected location, unless it matches an exception below:
    `Library/Application Support`, `Library/Containers`, `Library/Group Containers`, `Library/Mobile Documents`,
    `Library/Keychains`, `Library/Mail`, `Library/Messages`, `Library/Preferences`, `Library/CloudStorage`,
@@ -40,6 +46,13 @@ Exceptions inside protected locations, matched exactly:
 - Chromium and Electron cache folders inside Application Support (`Cache`, `Code Cache`, `GPUCache`,
   `Service Worker/CacheStorage` and similar) inside an app's own folder, never the app folder itself.
 - VS Code-family editor cache folders (`Cache`, `CachedData`, `CachedExtensionVSIXs`, `Code Cache`, `GPUCache`…).
+- VS Code-family `logs`, `CachedProfilesData`, `Service Worker/CacheStorage` and `Service Worker/ScriptCache`.
+- An app's `logs` / `Logs` folder directly inside its Application Support folder (not Apple's, not the skipped
+  folders such as Mail, Messages and Claude).
+- `Spotify/PersistentCache` and `Google/GoogleUpdater/crx_cache` in Application Support, and Google Updater
+  version folders other than the newest.
+- WhatsApp: `group.net.whatsapp.WhatsApp.shared/Library/Caches` and a single chat folder directly inside
+  `group.net.whatsapp.WhatsApp.shared/Message/Media`. The chat database and the rest of the container are refused.
 - A sandboxed app's cache folder: `Library/Containers/<id>/Data/Library/Caches`.
 - An old JetBrains or Android Studio version's folder (`…/JetBrains/WebStorm2024.3`); the current version's
   settings are never offered.

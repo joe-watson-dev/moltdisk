@@ -33,8 +33,8 @@ struct SettingsView: View {
                 }
             }
             Divider().padding(.vertical, 4)
-            Toggle("Include sandboxed app caches (~/Library/Containers)", isOn: $includeContainers)
-            Text("Covers App Store apps such as WhatsApp or Telegram. macOS will ask once whether MoltDisk may access other apps' data.")
+            Toggle("Include sandboxed apps (App Store app caches, WhatsApp)", isOn: $includeContainers)
+            Text("Scans caches in ~/Library/Containers and WhatsApp's caches and chat media. macOS will ask once whether MoltDisk may access other apps' data; if it still can't read WhatsApp, grant Full Disk Access.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

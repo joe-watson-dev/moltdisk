@@ -274,8 +274,11 @@ extension Scanner {
         for folder in SafetyGuard.vscodeCacheFolders {
             let u = editor.supportURL.appendingPathComponent(folder)
             guard exists(u) else { continue }
+            let note = folder == "logs"
+                ? "Log files — MoltDisk has already saved the extension usage they record"
+                : "Cache — \(editor.name) rebuilds it"
             var cache = item(u, .editors, title: "\(editor.name) \(folder)", safety: .safe,
-                             note: "Cache — \(editor.name) rebuilds it", owner: owner, preselected: true)
+                             note: note, owner: owner, preselected: true)
             cache.group = editor.name
             items.append(cache)
         }

@@ -53,13 +53,17 @@ enum SafetyGuard {
 
     static let vscodeCacheFolders = [
         "Cache", "CachedData", "CachedExtensionVSIXs", "Code Cache", "GPUCache",
-        "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache",
+        "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "CachedProfilesData",
+        "Service Worker/CacheStorage", "Service Worker/ScriptCache", "logs",
     ]
 
     /// Paths (relative to home) that are allowed even though a protected prefix covers them.
     static let exceptions: Set<String> = Set(CodeEditor.all.flatMap { editor in
         vscodeCacheFolders.map { "Library/Application Support/\(editor.supportDir)/\($0)" }
-    })
+    }).union(Scanner.knownAppSupportCaches.map { "Library/Application Support/\($0.path)" })
+
+    /// Log folder names allowed directly inside an app's Application Support folder.
+    static let appSupportLogNames = ["logs", "Logs"]
 
     static let neverTouch = ["Library/Application Support/Claude"]
 
@@ -83,24 +87,100 @@ enum SafetyGuard {
 
     static func validate(_ url: URL) throws {
         let path = url.standardizedFileURL.path
+        // The only places outside home: the Clang module cache, and old browser versions inside an app.
+        if isClangModuleCache(url) || isOldBrowserVersion(url) { return }
         guard path.hasPrefix(home + "/") else { throw Violation.outsideHome(path) }
         let rel = String(path.dropFirst(home.count + 1))
         guard rel.split(separator: "/").count >= 2 else { throw Violation.tooShallow(path) }
         func under(_ prefix: String) -> Bool { rel == prefix || rel.hasPrefix(prefix + "/") }
+        let parts = rel.split(separator: "/").map(String.init)
+        // Claude's own top-level browser caches, e.g. ".../Claude/Code Cache". Nothing deeper, nothing else of Claude's.
+        if parts.count == 4, parts[0] == "Library", parts[1] == "Application Support", parts[2] == Scanner.claudeSupportDir,
+           Scanner.chromiumCacheNames.contains(parts[3]) { return }
         if neverTouch.contains(where: under) { throw Violation.protected(path) }
         if exceptions.contains(rel) { return }
+        // An app's logs folder: Library/Application Support/<app>/logs
+        if parts.count == 4, parts[0] == "Library", parts[1] == "Application Support", appSupportLogNames.contains(parts[3]),
+           !parts[2].hasPrefix("com.apple."), !Scanner.appSupportSkip.contains(parts[2]) { return }
+        // An old Google Updater version: Library/Application Support/Google/GoogleUpdater/<version>
+        if parts.count == 5, Array(parts[..<4]) == ["Library", "Application Support", "Google", "GoogleUpdater"],
+           oldVersionFolders(in: url.deletingLastPathComponent(), keep: 1).contains(where: { $0.lastPathComponent == parts[4] }) { return }
         // An old IDE version's folder, e.g. Library/Application Support/JetBrains/WebStorm2024.3
         if IDEFamily.isVersionedSupportFolder(rel) { return }
         // Chromium/Electron cache folders inside Application Support, e.g. ".../Slack/Code Cache".
-        let parts = rel.split(separator: "/").map(String.init)
         if under("Library/Application Support"), parts.count >= 4, let last = parts.last,
            Scanner.chromiumCacheNames.contains(last) { return }
+        // WhatsApp: its shared container's caches, or one chat's media folder. Never the chat database.
+        if WhatsApp.isCleanable(rel) { return }
         // A sandboxed app's cache folder: Library/Containers/<id>/Data/Library/Caches
         if parts.count == 6, parts[0] == "Library", parts[1] == "Containers", parts[3...] == ["Data", "Library", "Caches"] { return }
         if protectedPrefixes.contains(where: under) { throw Violation.protected(path) }
     }
 
     static func isAllowed(_ url: URL) -> Bool { (try? validate(url)) != nil }
+
+    // MARK: Outside home
+
+    /// The per-user cache folder (/var/folders/…/C/), from confstr.
+    static let darwinUserCacheDir: URL? = {
+        let length = confstr(_CS_DARWIN_USER_CACHE_DIR, nil, 0)
+        guard length > 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: length)
+        guard confstr(_CS_DARWIN_USER_CACHE_DIR, &buffer, length) > 0 else { return nil }
+        return URL(fileURLWithPath: String(cString: buffer), isDirectory: true)
+    }()
+
+    static var clangModuleCache: URL? { darwinUserCacheDir?.appendingPathComponent("clang/ModuleCache") }
+
+    /// Exactly the Clang module cache folder, compared with symlinks resolved on both sides (/var -> /private/var).
+    static func isClangModuleCache(_ url: URL) -> Bool {
+        guard let cache = clangModuleCache else { return false }
+        return url.resolvingSymlinksInPath().path == cache.resolvingSymlinksInPath().path
+    }
+
+    /// "158.0.8127.108" -> [158, 0, 8127, 108]; nil unless every part is a number and there are `parts` of them.
+    static func versionNumbers(_ name: String, parts: ClosedRange<Int> = 3...4) -> [Int]? {
+        let numbers = name.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
+        guard parts.contains(numbers.count), numbers.allSatisfy({ $0 != nil }) else { return nil }
+        return numbers.compactMap { $0 }
+    }
+
+    /// Version-named folders in `folder`, except the `keep` newest.
+    static func oldVersionFolders(in folder: URL, keep: Int) -> [URL] {
+        let entries = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])) ?? []
+        let versions = entries.compactMap { url -> (URL, [Int])? in
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values?.isDirectory == true, values?.isSymbolicLink != true,
+                  let numbers = versionNumbers(url.lastPathComponent) else { return nil }
+            return (url, numbers)
+        }.sorted { $0.1.lexicographicallyPrecedes($1.1) }
+        return versions.dropLast(keep).map(\.0)
+    }
+
+    /// /Applications/<App>.app/Contents/Frameworks/<Name>.framework/Versions/<a.b.c.d>, when `Current` in the
+    /// same folder points at another version that exists. That is how Chromium browsers leave the previous
+    /// version behind after updating themselves.
+    static func isOldBrowserVersion(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        // No symlinks anywhere on the way: the path must already be its real location.
+        guard url.resolvingSymlinksInPath().path == path else { return false }
+        let versions = url.deletingLastPathComponent()
+        let framework = versions.deletingLastPathComponent()
+        let frameworks = framework.deletingLastPathComponent()
+        let contents = frameworks.deletingLastPathComponent()
+        let app = contents.deletingLastPathComponent()
+        guard versionNumbers(url.lastPathComponent, parts: 4...4) != nil,
+              versions.lastPathComponent == "Versions", framework.pathExtension == "framework",
+              frameworks.lastPathComponent == "Frameworks", contents.lastPathComponent == "Contents",
+              app.pathExtension == "app", appFolders.contains(app.deletingLastPathComponent().path),
+              (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { return false }
+        let current = versions.appendingPathComponent("Current")
+        guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: current.path) else { return false }
+        let targetName = URL(fileURLWithPath: target).lastPathComponent
+        guard targetName != url.lastPathComponent,
+              FileManager.default.fileExists(atPath: versions.appendingPathComponent(targetName).path) else { return false }
+        return true
+    }
 }
 
 // MARK: - Uninstalling apps

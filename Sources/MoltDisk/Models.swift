@@ -8,6 +8,7 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
     case simulators = "iOS Simulators"
     case editors = "Editors & IDEs"
     case appCaches = "App Caches"
+    case chatApps = "Chat Apps"
     case logs = "Logs"
     case downloads = "Large Downloads"
     case trash = "Trash"
@@ -24,6 +25,7 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
         case .simulators: "iphone"
         case .editors: "chevron.left.forwardslash.chevron.right"
         case .appCaches: "square.stack.3d.up"
+        case .chatApps: "bubble.left.and.bubble.right"
         case .logs: "doc.text"
         case .downloads: "arrow.down.circle"
         case .trash: "trash"
@@ -35,12 +37,13 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .dependencies: "Installed dependencies in your projects: node_modules, Python virtualenvs, vendor, Pods, deps… Restored by the package manager."
         case .buildArtifacts: "Generated output for JS, Python, Java/Spring, Rust, .NET, Flutter, Elixir, C/C++ and more. Rebuilt on the next build."
-        case .xcode: "DerivedData, archives and device support files."
-        case .packageCaches: "Download caches for npm, pnpm, Homebrew, CocoaPods, Gradle and other tools."
+        case .xcode: "DerivedData, archives, device support files and the Clang module cache."
+        case .packageCaches: "Download caches for npm, pnpm, Homebrew, CocoaPods, Gradle and other tools, plus old Homebrew formula versions (brew cleanup)."
         case .simulators: "Simulator devices and runtimes, removed with xcrun simctl."
         case .editors: "Code editors and IDEs found on this Mac: unused extensions, old IDE versions and their caches. Pick an editor below for details."
-        case .appCaches: "App and browser caches: ~/Library/Caches, Chrome/Electron caches in Application Support, and optionally sandboxed apps. Caches of running apps are locked — quit the app to clean them."
-        case .logs: "Log files in ~/Library/Logs."
+        case .appCaches: "App and browser caches: ~/Library/Caches, Chrome/Electron caches in Application Support, Spotify, Google Updater, old browser versions left inside Chrome/Edge/Brave, and optionally sandboxed apps. Caches of running apps are locked — quit the app to clean them."
+        case .chatApps: "Caches and chat media of messaging apps such as WhatsApp. Media is listed per chat and marked Review first: the messages stay, but deleted photos and videos may not be downloadable again."
+        case .logs: "Log files in ~/Library/Logs and the logs folders apps keep in Application Support."
         case .downloads: "Items over 100 MB in your Downloads folder."
         case .trash: "Items already in the Trash. Emptying it is permanent."
         case .apps: "Uninstall apps completely: the app plus the settings, caches and data it keeps in your Library. Leftovers lists what already-deleted apps left behind."
@@ -88,6 +91,8 @@ enum ItemKind: Hashable, Sendable {
     case emptyTrash(URL)
     /// An app and every file it keeps in ~/Library. `bundle` is nil for leftovers of an app that's already gone.
     case app(bundle: URL?, bundleID: String, name: String, files: [URL])
+    /// `brew cleanup` run with this Homebrew: old formula versions. Homebrew removes them; nothing goes to the Trash.
+    case brewCleanup(URL)
 
     var id: String {
         switch self {
@@ -97,6 +102,7 @@ enum ItemKind: Hashable, Sendable {
         case .simRuntime(let id): "sim-runtime:\(id)"
         case .emptyTrash(let url): "trash:\(url.path)"
         case .app(let bundle, let bundleID, _, _): (bundle == nil ? "leftovers:" : "app:") + bundleID
+        case .brewCleanup(let brew): "brew-cleanup:\(brew.path)"
         }
     }
 
@@ -169,6 +175,8 @@ enum SidebarEntry: Hashable {
             name == AppScanner.installedGroup
                 ? "Apps on this Mac with everything they keep in your Library. Uninstalling moves the app and its files to the Trash; running apps are locked."
                 : "Files left in your Library by apps that are no longer on this Mac. Check the names before removing them."
+        case .group(.chatApps, let name):
+            "\(name)'s caches (safe) and the photos, videos, voice notes and documents it keeps for each chat (review first). Locked while \(name) is open."
         case .group(_, let name):
             CodeEditor.all.contains { $0.name == name }
                 ? "Every \(name) extension with when you last used it. Recently used ones are locked; old copies and caches are safe."
@@ -189,6 +197,8 @@ enum SidebarEntry: Hashable {
 struct CleanResult: Identifiable, Sendable {
     let item: CleanItem
     let error: String?
+    /// Where the item's files landed in the Trash (empty when deleted for good or removed by a tool).
+    var trashed: [URL] = []
     var id: String { item.id }
 }
 
