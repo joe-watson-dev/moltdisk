@@ -249,7 +249,9 @@ struct StatusBadge: View {
     var body: some View {
         Group {
             if let reason = item.blockedReason {
-                Label("In use", systemImage: "lock.fill")
+                // "In use" only when an app or simulator is actually running; other locks need something from the user.
+                let inUse = ["is running", "is booted", "Used ", "Active pnpm"].contains { reason.contains($0) }
+                Label(inUse ? "In use" : "Locked", systemImage: "lock.fill")
                     .foregroundStyle(.secondary)
                     .help(reason)
             } else {
@@ -280,10 +282,12 @@ struct CleanBar: View {
                     .help("Only items ticked in the section you're viewing are cleaned. Overview shows everything.")
             }
             if let failed = store.results.filter({ $0.error != nil }).count as Int?, !store.results.isEmpty {
-                let freed = store.results.filter { $0.error == nil }.reduce(0) { $0 + $1.item.size }
-                Text("Last clean: freed \(formatBytes(freed))" + (failed > 0 ? ", \(failed) failed" : ""))
+                let summary = store.trashedByLastClean.isEmpty
+                    ? "Last clean: free space \(signedBytes(store.freeSpaceGained))"
+                    : "Last clean: \(formatBytes(store.trashedSizeOfLastClean)) still in the Trash"
+                Text(summary + (failed > 0 ? ", \(failed) failed" : ""))
                     .font(.callout)
-                    .foregroundStyle(failed > 0 ? .orange : .secondary)
+                    .foregroundStyle(failed > 0 || !store.trashedByLastClean.isEmpty ? .orange : .secondary)
             }
             Spacer()
             Toggle("Delete permanently (skip Trash)", isOn: $store.deletePermanently)
@@ -322,21 +326,25 @@ struct ConfirmSheet: View {
         let reinstall = items.filter { $0.safety == .reinstall }.count
         let review = items.filter { $0.safety == .review }.count
         let simItems = items.filter { $0.kind.paths.isEmpty || $0.category == .trash }.count
+        let toTrash = items.filter { !$0.kind.paths.isEmpty && $0.category != .trash }.reduce(0) { $0 + $1.size }
         let apps = items.filter { if case .app(_?, _, _, _) = $0.kind { true } else { false } }.count
         let leftovers = items.filter { if case .app(nil, _, _, _) = $0.kind { true } else { false } }.count
         return VStack(alignment: .leading, spacing: 14) {
             let source = store.view == .overview ? "" : " from \(store.view.title)"
             Text(store.deletePermanently ? "Permanently delete \(items.count) items\(source)?" : "Move \(items.count) items\(source) to the Trash?")
                 .font(.title2.weight(.semibold))
-            Text("This frees about \(formatBytes(total)).")
+            Text(store.deletePermanently || toTrash == 0
+                 ? "This frees about \(formatBytes(total))."
+                 : "About \(formatBytes(total)) — \(formatBytes(toTrash)) of it goes to the Trash and is freed once you delete it from there.")
                 .font(.title3)
                 .monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 6) {
                 if store.deletePermanently {
                     warning("Permanent: these items will not go to the Trash and can't be recovered.", .red)
                 }
                 if simItems > 0 {
-                    warning("Simulators, runtimes and the Trash are removed with simctl or emptied directly — they never go to the Trash.", .orange)
+                    warning("Simulators, runtimes, brew cleanup and the Trash are removed with their own tools or emptied directly — they never go to the Trash.", .orange)
                 }
                 if apps > 0 {
                     warning("\(apps) app\(apps == 1 ? "" : "s") will be uninstalled with \(apps == 1 ? "its" : "their") settings and data. macOS may ask for your password for apps installed by an admin.", .orange)
@@ -380,12 +388,38 @@ struct ConfirmSheet: View {
     private var resultsView: some View {
         let ok = store.results.filter { $0.error == nil }
         let failed = store.results.filter { $0.error != nil }
+        let inTrash = !store.trashedByLastClean.isEmpty
         return VStack(alignment: .leading, spacing: 14) {
-            Label("Freed \(formatBytes(ok.reduce(0) { $0 + $1.item.size }))", systemImage: "checkmark.circle.fill")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(.green)
-            Text("\(ok.count) items removed. \(formatBytes(store.freeSpace)) now free.")
+            if inTrash {
+                Label("Moved \(formatBytes(store.trashedSizeOfLastClean)) to the Trash", systemImage: "trash.circle.fill")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text("Files in the Trash still take up space. Delete them from the Trash to get it back — only the \(store.trashedByLastClean.count) items MoltDisk just moved are deleted; the rest of your Trash stays.")
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button(role: .destructive) {
+                        Task { await store.deleteTrashedByLastClean() }
+                    } label: {
+                        Label("Delete These from the Trash", systemImage: "trash")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .disabled(store.isEmptyingTrashed)
+                    if store.isEmptyingTrashed { ProgressView().controlSize(.small) }
+                }
+            } else {
+                Label("Freed \(formatBytes(max(store.freeSpaceGained, 0)))", systemImage: "checkmark.circle.fill")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.green)
+            }
+            Text("\(ok.count) items cleaned. Free space: \(formatBytes(store.freeBeforeClean)) → \(formatBytes(store.freeSpace)) (\(signedBytes(store.freeSpaceGained))).")
+                .monospacedDigit()
                 .foregroundStyle(.secondary)
+            if store.trashDeleteFailures > 0 {
+                Text("\(store.trashDeleteFailures) items could not be deleted from the Trash. Empty it in Finder instead.")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            }
             if !failed.isEmpty {
                 Text("\(failed.count) items could not be removed").font(.headline)
                 List(failed) { r in
@@ -409,4 +443,9 @@ struct ConfirmSheet: View {
             .foregroundStyle(color)
             .font(.callout)
     }
+}
+
+/// "+1.2 GB" / "-300 KB", for changes in free space.
+func signedBytes(_ bytes: Int64) -> String {
+    (bytes >= 0 ? "+" : "-") + formatBytes(abs(bytes))
 }

@@ -17,11 +17,14 @@ struct Scanner: Sendable {
         [
             Job(categories: [.dependencies, .buildArtifacts]) { await scanProjects() },
             Job(categories: [.xcode]) { await scanXcode() },
-            Job(categories: [.packageCaches]) { await scanPackageCaches() },
+            Job(categories: [.packageCaches]) { await scanPackageCaches() + scanBrewCleanup() },
             Job(categories: [.simulators]) { await scanSimulators() },
             Job(categories: [.editors]) { await scanEditors() },
             Job(categories: [.appCaches]) { await scanAllAppCaches() },
-            Job(categories: [.logs]) { await scanFolderChildren(of: "Library/Logs", category: .logs) },
+            Job(categories: [.chatApps]) { await scanChatApps() },
+            Job(categories: [.logs]) {
+                await scanFolderChildren(of: "Library/Logs", category: .logs) + scanAppSupportLogs()
+            },
             Job(categories: [.downloads]) { await scanDownloads() },
             Job(categories: [.trash]) { await scanTrash() },
             Job(categories: [.apps]) { await scanApplications() },
@@ -112,6 +115,7 @@ struct Scanner: Sendable {
             items.append(item(previews, .xcode, title: "SwiftUI Previews", safety: .safe,
                               note: "Preview simulators — recreated on demand", owner: xcode, preselected: true))
         }
+        items += scanClangModuleCache()
         return await finalize(items)
     }
 
@@ -121,6 +125,8 @@ struct Scanner: Sendable {
     static let packageCaches: [(path: String, title: String, note: String)] = [
         (".npm/_cacache", "npm cache", "Re-downloaded on next install"),
         (".npm/_npx", "npx cache", "Re-downloaded on next npx run"),
+        (".npm/_logs", "npm logs", "Debug logs from past npm runs"),
+        (".android/cache", "Android SDK cache", "Re-downloaded by sdkmanager or Android Studio"),
         ("Library/Caches/pnpm", "pnpm metadata cache", "Re-downloaded on next install"),
         ("Library/Caches/Yarn", "Yarn cache", "Re-downloaded on next install"),
         (".yarn/berry/cache", "Yarn Berry cache", "Re-downloaded on next install"),

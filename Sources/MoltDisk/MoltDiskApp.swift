@@ -42,8 +42,26 @@ enum Report {
             ("Library/Application Support/Slack/Code Cache", true),
             ("Library/Application Support/Slack/Service Worker/CacheStorage", true),
             ("Library/Application Support/Google/Chrome/Default/GPUCache", true),
-            ("Library/Application Support/Claude/Code Cache", false),
+            ("Library/Application Support/Claude/Code Cache", true),
+            ("Library/Application Support/Claude/GPUCache", true),
             ("Library/Application Support/Claude/Partitions/x/Cache", false),
+            ("Library/Application Support/Claude/claude-code", false),
+            ("Library/Application Support/Claude/Local Storage", false),
+            ("Library/Application Support/Claude/logs", false),
+            ("Library/Application Support/Claude", false),
+            ("Library/Application Support/Spotify/PersistentCache", true),
+            ("Library/Application Support/Spotify/Users", false),
+            ("Library/Application Support/Google/GoogleUpdater/crx_cache", true),
+            ("Library/Application Support/Google/GoogleUpdater/prefs.json", false),
+            ("Library/Application Support/Slack/logs", true),
+            ("Library/Application Support/Slack/logs/../Cookies", false),
+            ("Library/Application Support/Slack/Data/logs", false),
+            ("Library/Application Support/com.apple.foo/logs", false),
+            ("Library/Application Support/Mail/logs", false),
+            ("Library/Application Support/Code/logs", true),
+            ("Library/Application Support/Code/Service Worker/CacheStorage", true),
+            ("Library/Application Support/Code/Service Worker/Database", false),
+            ("Library/Application Support/Cursor/CachedProfilesData", true),
             ("Library/Application Support/Slack/Cookies", false),
             ("Library/Application Support/Slack/Cache/../Local Storage", false),
             ("Library/Application Support/Code Cache", false),
@@ -58,6 +76,15 @@ enum Report {
             ("Library/Application Support/Google/AndroidStudio2024.2", true),
             ("Library/Application Support/Google/Chrome", false),
             ("Documents/Cache", false),
+            ("Library/Group Containers/group.net.whatsapp.WhatsApp.shared/Library/Caches", true),
+            ("Library/Group Containers/group.net.whatsapp.WhatsApp.shared/Message/Media/33612345678@s.whatsapp.net", true),
+            ("Library/Group Containers/group.net.whatsapp.WhatsApp.shared/Message/Media", false),
+            ("Library/Group Containers/group.net.whatsapp.WhatsApp.shared/Message/Media/x@s.whatsapp.net/a/b.jpg", false),
+            ("Library/Group Containers/group.net.whatsapp.WhatsApp.shared/Message/Media/../../ChatStorage.sqlite", false),
+            ("Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite", false),
+            ("Library/Group Containers/group.net.whatsapp.WhatsApp.shared", false),
+            ("Library/Group Containers/group.net.whatsapp.WhatsApp.private/Library/Caches", false),
+            ("Library/Containers/net.whatsapp.WhatsApp.ServiceExtension/Data/Library/Caches", true),
         ]
         var ok = true
         for (rel, expected) in cases {
@@ -96,6 +123,43 @@ enum Report {
                                                           bundleID: "com.apple.mail", name: "Mail", files: [])) != nil
         if mailApp { ok = false }
         print("\(mailApp ? "FAIL" : "PASS")  \(mailApp ? "allow " : "refuse")  uninstall /System/Applications/Mail.app")
+        // Outside home: only the Clang module cache itself, and old browser versions inside an app.
+        var outside: [(String, Bool)] = [
+            ("/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/Current", false),
+            ("/Applications/Google Chrome.app/Contents/MacOS", false),
+            ("/System/Library/Frameworks", false),
+            ("/private/var/log", false),
+        ]
+        if let clang = SafetyGuard.clangModuleCache {
+            outside += [(clang.path, true), (clang.deletingLastPathComponent().path, false),
+                        (clang.deletingLastPathComponent().deletingLastPathComponent().path, false)]
+        }
+        // A fake browser under ~/Applications: Current -> 2.0.0.0, so 1.0.0.0 is old and 2.0.0.0 is not.
+        let fm = FileManager.default
+        let userApps = URL(fileURLWithPath: SafetyGuard.home + "/Applications")
+        let createdApps = !fm.fileExists(atPath: userApps.path)
+        let fake = userApps.appendingPathComponent("MoltDiskGuardTest-\(ProcessInfo.processInfo.processIdentifier).app")
+        let versions = fake.appendingPathComponent("Contents/Frameworks/Test Framework.framework/Versions")
+        try? fm.createDirectory(at: versions.appendingPathComponent("1.0.0.0"), withIntermediateDirectories: true)
+        try? fm.createDirectory(at: versions.appendingPathComponent("2.0.0.0"), withIntermediateDirectories: true)
+        try? fm.createSymbolicLink(atPath: versions.appendingPathComponent("Current").path, withDestinationPath: "2.0.0.0")
+        for (path, expected) in outside {
+            let allowed = SafetyGuard.isAllowed(URL(fileURLWithPath: path))
+            if allowed != expected { ok = false }
+            print("\(allowed == expected ? "PASS" : "FAIL")  \(allowed ? "allow " : "refuse")  \(path)")
+        }
+        // ~/Applications is in the home folder, so test the browser-version rule itself rather than the whole guard.
+        let browser: [(String, Bool)] = [("1.0.0.0", true), ("2.0.0.0", false), ("Current", false), ("3.0.0.0", false)]
+        for (name, expected) in browser {
+            let old = SafetyGuard.isOldBrowserVersion(versions.appendingPathComponent(name))
+            if old != expected { ok = false }
+            print("\(old == expected ? "PASS" : "FAIL")  \(old ? "old    " : "in use ")  browser version \(name)")
+        }
+        try? fm.removeItem(at: fake)
+        if createdApps { try? fm.removeItem(at: userApps) }
+        let brew = Scanner.brewSize("Would remove: /opt/homebrew/Cellar/node/22.1.0 (2,345 files, 98.7MB)")
+        if brew != 103_494_451 { ok = false }
+        print("\(brew == 103_494_451 ? "PASS" : "FAIL")  brew size parse: \(brew)")
         print(ok ? "All guard checks passed" : "GUARD CHECK FAILED")
     }
 

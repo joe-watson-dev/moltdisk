@@ -29,7 +29,7 @@ Report anything that gets past these rules privately, as described in [SECURITY.
 A path is refused unless all of these hold:
 
 1. It is inside the user's home folder and at least two levels deep.
-2. It is not under `~/Library/Application Support/Claude` (always refused).
+2. It is not under `~/Library/Application Support/Claude` (always refused), except Claude's top-level Chromium cache folders (`Cache`, `Code Cache`, `GPUCache`…).
 3. It is not under a protected location, unless it matches an exception below:
    `Library/Application Support`, `Library/Containers`, `Library/Group Containers`, `Library/Mobile Documents`,
    `Library/Keychains`, `Library/Mail`, `Library/Messages`, `Library/Preferences`, `Library/CloudStorage`,

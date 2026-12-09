@@ -12,6 +12,14 @@ final class Store {
     var isCleaning = false
     var results: [CleanResult] = []
     var freeSpace: Int64 = 0
+    /// Free space measured right before the last clean, to show the real change afterwards.
+    var freeBeforeClean: Int64 = 0
+    /// Where the last clean's items landed in the Trash. Their space only comes back once they are deleted from there.
+    var trashedByLastClean: [URL] = []
+    var trashedSizeOfLastClean: Int64 = 0
+    var isEmptyingTrashed = false
+    /// Items that couldn't be deleted from the Trash on the last try.
+    var trashDeleteFailures = 0
     var showConfirm = false
     /// The confirmation sheet switches to its results view once a clean has run.
     var cleanFinished = false
@@ -87,12 +95,39 @@ final class Store {
         let targets = selectedItems
         guard !targets.isEmpty else { return }
         isCleaning = true
+        refreshFreeSpace()
+        freeBeforeClean = freeSpace
+        trashDeleteFailures = 0
         results = await Cleaner.clean(targets, permanently: deletePermanently)
+        trashedByLastClean = results.flatMap(\.trashed)
+        trashedSizeOfLastClean = results.filter { !$0.trashed.isEmpty }.reduce(0) { $0 + $1.item.size }
         let removed = Set(results.filter { $0.error == nil }.map(\.id))
         items.removeAll { removed.contains($0.id) }
         selection.subtract(removed)
         isCleaning = false
         cleanFinished = true
+        await settleFreeSpace()
+    }
+
+    /// Change in free space since the last clean started. Positive means space came back.
+    var freeSpaceGained: Int64 { freeSpace - freeBeforeClean }
+
+    /// Permanently deletes what the last clean moved to the Trash, and nothing else in it.
+    func deleteTrashedByLastClean() async {
+        let urls = trashedByLastClean
+        guard !urls.isEmpty else { return }
+        isEmptyingTrashed = true
+        trashDeleteFailures = await Task.detached { Cleaner.deleteFromTrash(urls) }.value
+        trashedByLastClean = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if trashedByLastClean.isEmpty { trashedSizeOfLastClean = 0 }
+        isEmptyingTrashed = false
+        await settleFreeSpace()
+    }
+
+    /// APFS reports freed blocks with a short delay, so measure again a moment later.
+    private func settleFreeSpace() async {
+        refreshFreeSpace()
+        try? await Task.sleep(for: .seconds(1.5))
         refreshFreeSpace()
     }
 

@@ -9,8 +9,8 @@ extension Scanner {
         "GPUPersistentCache", "ScriptCache",
     ]
 
-    /// Application Support folders never walked: Claude is off-limits, VS Code has its own category,
-    /// the rest hold user data rather than Chromium caches.
+    /// Application Support folders never walked: Claude only has its top-level caches offered (see
+    /// scanKnownAppSupportCaches), VS Code has its own category, the rest hold user data rather than Chromium caches.
     static let appSupportSkip: Set<String> = [
         "Claude", "Code", "MobileSync", "AddressBook", "CallHistoryDB", "Knowledge", "com.apple.TCC",
         "CloudDocs", "iCloud", "FileProvider", "Mail", "Messages",
@@ -89,7 +89,8 @@ extension Scanner {
 
     func scanAllAppCaches() async -> [CleanItem] {
         var items = await scanFolderChildren(of: "Library/Caches", category: .appCaches, minSize: 5_000_000)
-        items += await finalize(scanAppSupportCaches(), minSize: 5_000_000)
+        items += await finalize(scanAppSupportCaches() + scanKnownAppSupportCaches(), minSize: 5_000_000)
+        items += await scanOldBrowserVersions()
         if includeContainers { items += await finalize(scanContainerCaches(), minSize: 5_000_000) }
         return items
     }
